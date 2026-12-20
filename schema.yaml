@@ -1,0 +1,29 @@
+data_ingestion:
+  version: m5-v1
+  sales_ids: &sales_ids [id, item_id, dept_id, cat_id, store_id, state_id]
+  tables:
+    sales:
+      rows: 30490
+      columns: *sales_ids
+      days: 1913
+    evaluation:
+      rows: 30490
+      columns: *sales_ids
+      days: 1941
+    calendar:
+      rows: 1969
+      columns: [date, wm_yr_wk, weekday, wday, month, year, d, event_name_1,
+                event_type_1, event_name_2, event_type_2, snap_CA, snap_TX, snap_WI]
+    prices:
+      rows: 6841121
+      columns: [store_id, item_id, wm_yr_wk, sell_price]
+    submission:
+      rows: 60980
+      columns: [id]
+      horizon: 28
+
+data_validation:
+  version: m5-validation-v1
+  series_key: [store_id, item_id]
+  week_key: wm_yr_wk
+  snap_values: ["0", "1"]

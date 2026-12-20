@@ -1,0 +1,12 @@
+data_ingestion:
+  buffer_size: 1048576  # bytes
+  batch_size: 1000     # CSV records
+  reserve_mb: 10
+
+data_validation:
+  sales_batch_size: 1000
+  price_batch_size: 100000
+  max_examples: 5
+
+data_transformation:
+  series_batch_size: 250

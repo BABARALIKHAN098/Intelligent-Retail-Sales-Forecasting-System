@@ -1,0 +1,16 @@
+# Paths are relative to the project root.
+data_ingestion:
+  source_dir: dataset
+  output_dir: artifacts/data_ingestion
+  files:
+    sales: sales_train_validation.csv
+    calendar: calendar.csv
+    prices: sell_prices.csv
+    evaluation: sales_train_evaluation.csv
+    submission: sample_submission.csv
+
+data_validation:
+  report_dir: artifacts/data_validation
+
+data_transformation:
+  output_dir: artifacts/data_transformation

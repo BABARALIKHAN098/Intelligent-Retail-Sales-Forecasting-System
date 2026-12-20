@@ -1,0 +1,25 @@
+# M5 sales, calendar and price data
+numpy
+pandas
+pyarrow
+
+# Exploratory analysis in research notebooks
+ipykernel
+matplotlib
+seaborn
+
+# Forecasting and evaluation
+scikit-learn
+xgboost
+lightgbm
+
+# Experiment tracking and configuration
+mlflow
+PyYAML
+
+# Prediction API
+fastapi
+uvicorn
+
+# Tests
+pytest

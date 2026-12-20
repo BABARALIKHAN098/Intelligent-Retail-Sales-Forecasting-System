@@ -2,6 +2,7 @@
 __pycache__/
 *.py[codz]
 *$py.class
+spec/
 
 # C extensions
 *.so
@@ -221,3 +222,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local M5 inputs and generated pipeline outputs
+/dataset/
+/artifacts/
+/logs/
