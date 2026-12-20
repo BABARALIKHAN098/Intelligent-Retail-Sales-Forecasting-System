@@ -27,3 +27,16 @@ class DataTransformationArtifact:
     report_path: Path
     output_dir: Path
     rows: int
+
+
+@dataclass(frozen=True)
+class FeatureEngineeringArtifact:
+    snapshot_id: str
+    transformation_run_id: str
+    run_id: str
+    status: str
+    output_dir: Path
+    report_path: Path
+    dictionary_path: Path
+    rows: int
+    predictor_count: int

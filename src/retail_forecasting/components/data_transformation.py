@@ -199,7 +199,7 @@ def write_parts(paths, cfg, folder, batch, price_batch):
             # Every absent listing is constant across the week and has only zero sales.
             first_days = np.unique(codes, return_index=True)[1]
             absent += int(missing[:, first_days].sum())
-            parts.append(dict(file=path.name, rows=actual.num_rows, bytes=path.stat().st_size))
+            parts.append(dict(file=path.name, rows=actual.num_rows, bytes=path.stat().st_size, sha256=digest(path)))
             if number == 0 or (number + 1) % 10 == 0 or stop == len(keys):
                 logger.info("Verified %d parts, %d/%d series", number + 1, stop, len(keys))
             offset = stop

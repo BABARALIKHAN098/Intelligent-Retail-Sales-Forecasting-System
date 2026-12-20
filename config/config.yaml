@@ -14,3 +14,6 @@ data_validation:
 
 data_transformation:
   output_dir: artifacts/data_transformation
+
+feature_engineering:
+  output_dir: artifacts/data_feature_engineering

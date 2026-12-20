@@ -3,16 +3,18 @@ import logging
 from ..components.data_ingestion import DataIngestion
 from ..components.data_transformation import DataTransformation
 from ..components.data_validation import DataValidation
+from ..components.feature_engineering import FeatureEngineering
 from ..config.configuration import ConfigurationManager
-from ..entity.artifact_entity import DataTransformationArtifact
-from ..exceptions import ValidationError
+from ..entity.artifact_entity import FeatureEngineeringArtifact
+from ..exceptions import FeatureEngineeringError, ValidationError
 
 logger = logging.getLogger(__name__)
 
 
 class TrainingPipeline:
-    def run(self) -> DataTransformationArtifact:
+    def run(self) -> FeatureEngineeringArtifact:
         manager = ConfigurationManager()
+        features = FeatureEngineering(manager.get_feature_engineering_config())
         artifact = DataIngestion(manager.get_data_ingestion_config()).run()
         validation = DataValidation(manager.get_data_validation_config())
         result = validation.run(artifact.snapshot_id, artifact.training)
@@ -21,4 +23,7 @@ class TrainingPipeline:
             raise ValidationError(f"Validation {result.status}. See {result.report_path}")
         logger.info("Releasing validated snapshot %s for transformation", artifact.snapshot_id)
         transformation = DataTransformation(manager.get_data_transformation_config())
-        return transformation.run(result, artifact.training)
+        transformed = transformation.run(result, artifact.training)
+        if transformed.snapshot_id != artifact.snapshot_id:
+            raise FeatureEngineeringError("Transformation returned a different snapshot")
+        return features.run(transformed)

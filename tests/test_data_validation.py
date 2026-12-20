@@ -128,18 +128,21 @@ def test_validation(tmp_path):
     assert isinstance(failure.value.__cause__, OSError)
     with (
         patch("src.retail_forecasting.pipeline.training_pipeline.DataTransformation") as transform,
+        patch("src.retail_forecasting.pipeline.training_pipeline.FeatureEngineering") as features,
         patch("src.retail_forecasting.pipeline.training_pipeline.DataIngestion") as ingestion,
         patch.object(ConfigurationManager, "get_data_validation_config", return_value=config),
     ):
         snapshot = ingestion.return_value.run.return_value
         snapshot.snapshot_id = "mini"
         snapshot.training = files
-        assert TrainingPipeline().run() is transform.return_value.run.return_value
+        transform.return_value.run.return_value.snapshot_id = "mini"
+        assert TrainingPipeline().run() is features.return_value.run.return_value
         assert transform.return_value.run.call_args.args[1] is files
         files["prices"].unlink()
         with pytest.raises(ValidationError, match="Validation error"):
             TrainingPipeline().run()
         transform.return_value.run.assert_called_once()
+        features.return_value.run.assert_called_once_with(transform.return_value.run.return_value)
     missing = validate()
     assert missing["rules"]["S03"]["outcome"] == "pass"
     assert missing["rules"]["X01"]["outcome"] == "blocked"

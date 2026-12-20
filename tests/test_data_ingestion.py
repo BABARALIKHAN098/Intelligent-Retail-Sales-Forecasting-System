@@ -109,17 +109,20 @@ def test_pipeline_handoff(config):
         patch.object(ConfigurationManager, "get_data_ingestion_config", return_value=config),
         patch("src.retail_forecasting.pipeline.training_pipeline.DataValidation") as validator,
         patch("src.retail_forecasting.pipeline.training_pipeline.DataTransformation") as transform,
+        patch("src.retail_forecasting.pipeline.training_pipeline.FeatureEngineering") as features,
     ):
         decision = validator.return_value.run.return_value
         decision.status = "passed"
         decision.snapshot_id = DataIngestion(config).run().snapshot_id
+        transform.return_value.run.return_value.snapshot_id = decision.snapshot_id
         result = TrainingPipeline().run()
         snapshot, inputs = validator.return_value.run.call_args.args
         assert snapshot == inputs["sales"].parent.parent.name
         assert set(inputs) == {"sales", "calendar", "prices"}
         assert all(path.parent.name == "training" for path in inputs.values())
         transform.return_value.run.assert_called_once_with(decision, inputs)
-        assert result is transform.return_value.run.return_value
+        features.return_value.run.assert_called_once_with(transform.return_value.run.return_value)
+        assert result is features.return_value.run.return_value
         (config.source_dir / config.files["calendar"].name).unlink()
         with pytest.raises(IngestionError) as failure:
             TrainingPipeline().run()

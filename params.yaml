@@ -10,3 +10,13 @@ data_validation:
 
 data_transformation:
   series_batch_size: 250
+
+feature_engineering:
+  series_batch_size: 250
+  horizon: 28
+  lags: [28, 35, 42, 56, 364]
+  rolling_windows: [7, 28, 56]
+  zero_sales_window: 28
+  trend_window: 7
+  compression: snappy
+  log_every_parts: 10

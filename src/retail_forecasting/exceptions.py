@@ -1,4 +1,4 @@
-"""Custom exceptions shared by the three pipeline stages."""
+"""Custom exceptions shared by the pipeline stages."""
 
 import sys
 
@@ -42,3 +42,7 @@ class ValidationError(PipelineError, RuntimeError):
 
 class TransformationError(PipelineError):
     """The daily dataset could not be built or verified."""
+
+
+class FeatureEngineeringError(PipelineError):
+    """Feature configuration, computation or verified publication failed."""

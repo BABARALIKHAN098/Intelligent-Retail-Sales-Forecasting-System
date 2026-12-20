@@ -15,7 +15,12 @@ def main() -> int:
         # Log the exception chain once and signal failure to the calling process.
         logger.exception("Training pipeline stopped")
         return 1
-    logger.info("Completed %d rows. Report %s", result.rows, result.report_path)
+    logger.info(
+        "Completed %d rows with %d predictors. Report %s",
+        result.rows,
+        result.predictor_count,
+        result.report_path,
+    )
     return 0
 
 

@@ -27,3 +27,53 @@ data_validation:
   series_key: [store_id, item_id]
   week_key: wm_yr_wk
   snap_values: ["0", "1"]
+
+feature_engineering:
+  version: m5-features-v1
+  target: sales
+  audit: [id, d, date, wm_yr_wk]
+  # Output order defines predictor order after removing the target and audit columns.
+  columns:
+    id: {type: string, nullable: false}
+    item_id: {type: string, nullable: false}
+    dept_id: {type: string, nullable: false}
+    cat_id: {type: string, nullable: false}
+    store_id: {type: string, nullable: false}
+    state_id: {type: string, nullable: false}
+    d: {type: string, nullable: false}
+    date: {type: "date32[day]", nullable: false}
+    wm_yr_wk: {type: string, nullable: false}
+    sales: {type: int64, nullable: false}
+    day_of_week: {type: int8, nullable: false}
+    is_weekend: {type: int8, nullable: false}
+    day_of_month: {type: int8, nullable: false}
+    month: {type: int8, nullable: false}
+    quarter: {type: int8, nullable: false}
+    year: {type: int16, nullable: false}
+    is_month_start: {type: int8, nullable: false}
+    is_month_end: {type: int8, nullable: false}
+    event_name_1: {type: string, nullable: true}
+    event_type_1: {type: string, nullable: true}
+    event_name_2: {type: string, nullable: true}
+    event_type_2: {type: string, nullable: true}
+    snap: {type: int8, nullable: false}
+    event_count: {type: int8, nullable: false}
+    is_event: {type: bool, nullable: false}
+    lag_28: {type: int32, nullable: true}
+    lag_35: {type: int32, nullable: true}
+    lag_42: {type: int32, nullable: true}
+    lag_56: {type: int32, nullable: true}
+    lag_364: {type: int32, nullable: true}
+    rolling_mean_7: {type: float, nullable: true}
+    rolling_std_7: {type: float, nullable: true}
+    rolling_mean_28: {type: float, nullable: true}
+    rolling_std_28: {type: float, nullable: true}
+    rolling_mean_56: {type: float, nullable: true}
+    rolling_std_56: {type: float, nullable: true}
+    zero_sales_ratio_28: {type: float, nullable: true}
+    days_since_last_sale: {type: int32, nullable: true}
+    sales_trend_7: {type: float, nullable: true}
+    price_lag_28: {type: double, nullable: true}
+    price_missing_flag: {type: int8, nullable: true}
+    weekly_price_change: {type: float, nullable: true}
+    history_days_available: {type: int32, nullable: false}

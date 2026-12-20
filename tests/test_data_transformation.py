@@ -1,5 +1,6 @@
 import json
 import logging
+from pathlib import Path
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -23,6 +24,7 @@ def manager(tmp_path):
     settings.config.update(source_dir=str(tmp_path / "csv"), output_dir=str(tmp_path / "snapshots"))
     settings.validation["report_dir"] = str(tmp_path / "validation")
     settings.transformation["output_dir"] = str(tmp_path / "output")
+    settings.features["output_dir"] = str(tmp_path / "features")
     settings.transformation_params["series_batch_size"] = 1
     settings.validation_params["price_batch_size"] = 1
     for name, table in settings.schema["tables"].items():
@@ -58,10 +60,14 @@ def test_pipeline_warning_and_reconciliation(manager, caplog):
     ):
         artifact = TrainingPipeline().run()
     assert artifact.rows == 4 and artifact.status == "completed"
-    report = json.loads(artifact.report_path.read_text())
+    feature_report = json.loads(artifact.report_path.read_text())
+    assert artifact.predictor_count == 38
+    assert feature_report["transformation_run"] == artifact.transformation_run_id
+    source = Path(feature_report["source_report"])
+    report = json.loads(source.read_text())
     assert report["warnings"] == 1 and report["unlisted_zero_weeks"] == 2
     assert report["coverage"]["ratio"] == 1 and all(report["checks"].values())
-    parts = [artifact.output_dir / part["file"] for part in report["parts"]]
+    parts = [source.parent / part["file"] for part in report["parts"]]
     frame = pq.read_table(parts).to_pandas()
     assert frame.sales.tolist() == [1, 0, 0, 0]
     assert frame.snap.tolist() == [1, 1, 0, 0]
@@ -71,6 +77,9 @@ def test_pipeline_warning_and_reconciliation(manager, caplog):
         "Starting ingestion",
         "Validation passed",
         "Transformation completed",
+        "Starting feature engineering",
+        "Features completed",
+        artifact.run_id,
         report["run_id"],
     ):
         assert text in caplog.text
@@ -156,7 +165,11 @@ def test_all_zero_snapshot(manager):
         return_value=manager,
     ):
         artifact = TrainingPipeline().run()
-    report = json.loads(artifact.report_path.read_text())
+    feature_report = json.loads(artifact.report_path.read_text())
+    assert artifact.predictor_count == 38
+    assert feature_report["transformation_run"] == artifact.transformation_run_id
+    source = Path(feature_report["source_report"])
+    report = json.loads(source.read_text())
     assert report["coverage"] == {"positive_days": 0, "covered_days": 0, "ratio": None}
     assert report["warnings"] == 2 and report["zero_days"] == artifact.rows
 

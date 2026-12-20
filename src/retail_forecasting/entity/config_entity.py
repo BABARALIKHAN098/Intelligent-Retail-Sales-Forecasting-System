@@ -40,3 +40,27 @@ class DataTransformationConfig:
     output_dir: Path
     series_batch_size: int
     validation: DataValidationConfig
+
+
+@dataclass(frozen=True)
+class FeatureEngineeringConfig:
+    input_dir: Path
+    output_dir: Path
+    version: str
+    series_key: tuple[str, str]
+    week_key: str
+    target: str
+    audit: tuple[str, ...]
+    columns: tuple[tuple[str, str, bool], ...]
+    series_batch_size: int
+    horizon: int
+    lags: tuple[int, ...]
+    rolling_windows: tuple[int, ...]
+    zero_sales_window: int
+    trend_window: int
+    compression: str
+    log_every_parts: int
+
+    @property
+    def predictors(self) -> tuple[str, ...]:
+        return tuple(k for k, _, _ in self.columns if k != self.target and k not in self.audit)

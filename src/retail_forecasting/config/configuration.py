@@ -1,7 +1,14 @@
 from pathlib import Path
 
 from ..constants import CONFIG_PATH, PARAMS_PATH, PROJECT_ROOT, SCHEMA_PATH
-from ..entity.config_entity import DataIngestionConfig, DataValidationConfig, DataTransformationConfig, InputFile
+from ..entity.config_entity import (
+    DataIngestionConfig,
+    DataTransformationConfig,
+    DataValidationConfig,
+    FeatureEngineeringConfig,
+    InputFile,
+)
+from ..exceptions import FeatureEngineeringError
 from ..utils.common import read_yaml
 
 
@@ -10,6 +17,9 @@ class ConfigurationManager:
         config = read_yaml(config_path)
         params = read_yaml(params_path)
         schema = read_yaml(schema_path)
+        self.features = config.get("feature_engineering", {})
+        self.feature_params = params.get("feature_engineering", {})
+        self.feature_schema = schema.get("feature_engineering", {})
         self.transformation = config.get("data_transformation", {})
         self.transformation_params = params.get("data_transformation", {})
         self.config = config["data_ingestion"]
@@ -32,7 +42,8 @@ class ConfigurationManager:
                 raise ValueError(f"{key} must be a positive integer")
 
         return DataValidationConfig(
-            report_dir=report_dir, snapshot_root=ingestion.output_dir,
+            report_dir=report_dir,
+            snapshot_root=ingestion.output_dir,
             files={key: ingestion.files[key] for key in ("sales", "calendar", "prices")},
             **self.validation_params,
             **self.validation_schema,
@@ -49,8 +60,13 @@ class ConfigurationManager:
             if type(value) is not int or value <= 0:
                 raise ValueError(f"{key} must be a positive integer")
 
-        roles = {"sales": "training", "calendar": "training", "prices": "training",
-                 "evaluation": "backtest", "submission": "reference"}
+        roles = {
+            "sales": "training",
+            "calendar": "training",
+            "prices": "training",
+            "evaluation": "backtest",
+            "submission": "reference",
+        }
         names = self.config["files"]
         tables = self.schema["tables"]
         if names.keys() != roles.keys() or tables.keys() != roles.keys():
@@ -74,8 +90,11 @@ class ConfigurationManager:
             files[key] = InputFile(name, role, table["rows"], columns)
 
         return DataIngestionConfig(
-            source_dir=source, output_dir=output, files=files,
-            version=self.schema["version"], **self.params
+            source_dir=source,
+            output_dir=output,
+            files=files,
+            version=self.schema["version"],
+            **self.params,
         )
 
     def get_data_transformation_config(self) -> DataTransformationConfig:
@@ -84,8 +103,91 @@ class ConfigurationManager:
         batch = self.transformation_params["series_batch_size"]
         if type(batch) is not int or batch <= 0:
             raise ValueError("series_batch_size must be a positive integer")
-        for folder in (validation.report_dir, validation.snapshot_root,
-                       self.get_data_ingestion_config().source_dir):
+        for folder in (
+            validation.report_dir,
+            validation.snapshot_root,
+            self.get_data_ingestion_config().source_dir,
+        ):
             if output.is_relative_to(folder):
-                raise ValueError("Keep transformed data separate from inputs and validation reports")
+                raise ValueError(
+                    "Keep transformed data separate from inputs and validation reports"
+                )
         return DataTransformationConfig(output, batch, validation)
+
+    def get_feature_engineering_config(self) -> FeatureEngineeringConfig:
+        """Resolve and validate the feature contract before any stage writes data."""
+        try:
+            transform = self.get_data_transformation_config()
+            validation = transform.validation
+            output = (PROJECT_ROOT / self.features["output_dir"]).resolve()
+            for folder in (
+                transform.output_dir,
+                validation.snapshot_root,
+                validation.report_dir,
+                self.get_data_ingestion_config().source_dir,
+            ):
+                if output.is_relative_to(folder) or folder.is_relative_to(output):
+                    raise ValueError(f"Feature output overlaps {folder}")
+
+            p = self.feature_params.copy()
+            schema = self.feature_schema
+            for name in (
+                "series_batch_size",
+                "horizon",
+                "zero_sales_window",
+                "trend_window",
+                "log_every_parts",
+            ):
+                if type(p[name]) is not int or p[name] <= 0:
+                    raise ValueError(f"{name} must be a positive integer")
+            for name in ("lags", "rolling_windows"):
+                values = p[name]
+                if (
+                    not isinstance(values, list)
+                    or not values
+                    or any(type(n) is not int or n <= 0 for n in values)
+                    or len(set(values)) != len(values)
+                ):
+                    raise ValueError(f"{name} requires unique positive integers")
+                p[name] = tuple(values)
+            if min(p["lags"]) < p["horizon"]:
+                raise ValueError("A lag shorter than the horizon leaks future demand")
+            if p["horizon"] != self.schema["tables"]["submission"]["horizon"]:
+                raise ValueError("Forecast horizon mismatch")
+            # The version pins the meaning of each named column, independent of batch size.
+            if (
+                schema["version"] != "m5-features-v1"
+                or p["horizon"] != 28
+                or p["lags"] != (28, 35, 42, 56, 364)
+                or p["rolling_windows"] != (7, 28, 56)
+                or p["zero_sales_window"] != 28
+                or p["trend_window"] != 7
+            ):
+                raise ValueError("Feature definitions do not match m5-features-v1")
+            if p["compression"] != "snappy":
+                raise ValueError("Expected snappy compression")
+            columns = tuple((k, v["type"], v["nullable"]) for k, v in schema["columns"].items())
+            if any(type(nullable) is not bool for _, _, nullable in columns):
+                raise ValueError("Column nullability must be a boolean")
+            cfg = FeatureEngineeringConfig(
+                input_dir=transform.output_dir,
+                output_dir=output,
+                version=schema["version"],
+                series_key=tuple(validation.series_key),
+                week_key=validation.week_key,
+                target=schema["target"],
+                audit=tuple(schema["audit"]),
+                columns=columns,
+                **p,
+            )
+            if (
+                cfg.target != "sales"
+                or cfg.audit != ("id", "d", "date", cfg.week_key)
+                or len(columns) != 43
+                or len(cfg.predictors) != 38
+                or "sell_price" in cfg.predictors
+            ):
+                raise ValueError("Invalid target, audit columns or predictors")
+            return cfg
+        except (KeyError, ValueError, TypeError, AttributeError, OSError) as exc:
+            raise FeatureEngineeringError(f"Invalid feature configuration: {exc}") from exc
