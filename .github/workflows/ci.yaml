@@ -39,7 +39,7 @@ jobs:
           python -m pip check
       - name: Run offline regression suite
         run: python -m pytest -q
-      - name: Build API image
+      - name: Build RetailIQ and run frontend checks
         run: |
           docker build --pull --tag "forecast:$GITHUB_SHA" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
@@ -107,7 +107,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check candidate, switch service and check again
+      - name: Verify workspace configuration and roll out accepted model
         shell: bash
         env:
           IMAGE: ${{ needs.publish.outputs.image }}
@@ -116,6 +116,7 @@ jobs:
           STORE: ${{ vars.FORECAST_STORE_ID }}
           ITEM: ${{ vars.FORECAST_ITEM_ID }}
         run: |
+          test -r /etc/retailiq/production.env
           export DOCKER_CONFIG
           DOCKER_CONFIG=$(mktemp -d "$RUNNER_TEMP/registry.XXXXXX")
           trap 'docker logout ghcr.io >/dev/null' EXIT

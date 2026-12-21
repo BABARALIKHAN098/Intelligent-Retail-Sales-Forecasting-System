@@ -3,6 +3,8 @@
 import argparse
 import json
 import math
+import os
+import secrets
 import re
 import subprocess
 import time
@@ -11,12 +13,14 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
+PROBE = secrets.token_urlsafe(32)
 SERVICE = "retail-forecast-api"
 OWNER = "retail.forecast.managed"
 
 
 def docker(*args):
-    result = subprocess.run(["docker", *args], check=True, text=True, stdout=subprocess.PIPE)
+    result = subprocess.run(["docker", *args], check=True, text=True, stdout=subprocess.PIPE,
+                            env={**os.environ, "RETAIL_PROBE": PROBE})
     return result.stdout.strip()
 
 
@@ -25,7 +29,7 @@ def probe(url, store, item, production):
     deadline = time.monotonic() + 180
     while True:
         try:
-            with urlopen(url + "/health", timeout=5) as response:
+            with urlopen(Request(url + "/health", headers={"X-Probe": PROBE}), timeout=5) as response:
                 health = json.load(response)
             break
         except (URLError, TimeoutError, ConnectionError) as exc:
@@ -37,7 +41,7 @@ def probe(url, store, item, production):
             or (health.get("scope"), health.get("decision")) != expected):
         raise RuntimeError("Unexpected model scope or acceptance decision")
     body = json.dumps({"store_id": store, "item_id": item}).encode()
-    request = Request(url + "/predict", data=body, headers={"Content-Type": "application/json"})
+    request = Request(url + "/predict", data=body, headers={"X-Probe": PROBE, "Content-Type": "application/json"})
     with urlopen(request, timeout=30) as response:
         result = json.load(response)
     rows = result["predictions"]
@@ -62,6 +66,9 @@ def start(name, image, artifacts, config=None, live=False):
         if not source.is_dir() or source.is_symlink() or "," in str(source):
             raise ValueError(f"Invalid artifact directory: {directory}")
         args.extend(["--mount", f"type=bind,src={source},dst=/app/artifacts/{directory},readonly"])
+    if not config:
+        args.extend(["--env-file", "/etc/retailiq/production.env", "--env", "RETAIL_PRODUCTION=1"])
+    args.extend(["--env", "RETAIL_PROBE"])
     if config:
         args.extend(["--mount", f"type=bind,src={config},dst=/app/config/config.yaml,readonly"])
     if live:

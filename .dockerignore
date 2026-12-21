@@ -1,5 +1,5 @@
 
-# Only ship API source, schemas and serving dependencies.
+# Limit the build context to the application, migrations and frontend build inputs.
 **
 !app.py
 !schema.yaml
@@ -22,3 +22,20 @@ src/retail_forecasting/**/*
 **/.env
 **/.env.*
 **/__pycache__/
+
+!workspace.py
+!workspace_db.py
+!retail_setup.py
+!alembic.ini
+!migrations/
+migrations/**
+!migrations/env.py
+!migrations/versions/*.py
+!frontend/
+frontend/**
+!frontend/*.ts
+!frontend/*.tsx
+!frontend/*.css
+!frontend/index.html
+!frontend/package*.json
+!frontend/tsconfig.json

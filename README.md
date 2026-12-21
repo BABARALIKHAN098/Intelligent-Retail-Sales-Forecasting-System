@@ -213,31 +213,46 @@ After successful remote closure, read the local report at
 Full-history scoring uses temporary disk space for daily aggregates across
 12 hierarchy levels. Evaluation never automatically deploys a model.
 
-## Local prediction API
+## RetailIQ local workspace
 
-Start the FastAPI service from the project root in the project environment.
-This command serves the pinned local model without starting training or
-contacting DagsHub.
+The local review plan and screenshots live under the Git-ignored `spec/` directory.
+Run from the project root with Node.js 24+ and the activated Python 3.12
+environment. Keep the three configured model artifact directories available.
 
 ```powershell
+python -m pip install -r requirements.txt
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run build
+$env:RETAIL_LOCAL = "1"
+python retail_setup.py planner@example.org planner --grant CA_1 HOBBIES_1_001
 python -m uvicorn app:app --host 127.0.0.1 --port 8000
 ```
 
-Open [Swagger UI](http://127.0.0.1:8000/docs) to try the endpoints.
+The setup command prompts for a password. Run it once per local account.
+Repeat the grant flag for each additional store and item. Sign in at
+[RetailIQ](http://127.0.0.1:8000/), read the preview policies and choose
+**View forecast**. On subsequent starts set the local flag and run uvicorn.
+Local mode enables HTTP cookies for loopback review and seeds draft English
+policies. The local SQLite database is ignored by Git. Keep it private.
+
+For local PostgreSQL, set `RETAIL_DB_PASSWORD` to a random URL-safe password
+and `RETAIL_KEY` to a persistent Fernet key. Generate a key once with
+`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
+Keep it in a secret store. Run `docker compose up --build -d`, followed by
+`docker compose exec web python retail_setup.py admin@example.org administrator --grant CA_1 HOBBIES_1_001`.
+Enroll the authenticator on first sign-in. Configure SMTP for invitations.
+Use the analyst role for the advanced feature input screen.
 
 | Route | Purpose |
 |---|---|
-| `GET /health` | Check readiness, loaded model, evaluation decision, series count and replay dates. |
-| `POST /predict` | Replay the saved 28-day holdout for one store and item. |
-| `POST /predict/features` | Predict units for 1–28 supplied feature rows in request order. |
+| `GET /health` | Public readiness. The rollout process uses a separate credential to inspect model details. |
+| `GET /api/catalog` | Assigned pairs, active model identity and replay dates |
+| `POST /predict` | Replay the saved 28-day holdout for one authorized pair |
+| `GET /api/evaluation` | Whole evaluation population and aggregate comparison |
+| `POST /predict/features` | Score 1 to 28 ordered rows as an analyst |
 
-Try the saved sample in PowerShell.
-
-```powershell
-$body = @{ store_id = 'CA_1'; item_id = 'HOBBIES_1_001' } | ConvertTo-Json
-$result = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8000/predict' -ContentType 'application/json' -Body $body
-$result.predictions
-```
+Use the same-origin client. State changes require the session cookie where
+applicable and the `X-Retail: 1` header. Interactive API docs are disabled.
 
 The configured sample covers store `CA_1` and items `HOBBIES_1_001` through
 `HOBBIES_1_004`. The replay returns dates from March 28 through April 24,
@@ -245,7 +260,7 @@ The configured sample covers store `CA_1` and items `HOBBIES_1_001` through
 `diagnostic_only` decision applies to both routes.
 
 For other target dates, send a JSON object with a `rows` array to
-`/predict/features`. Supply all 38 fields listed under `FeatureRow` in Swagger
+`/predict/features`. Supply all fields in the analyst feature contract
 for each row, including explicit nulls for unavailable nullable fields.
 Generate lags and rolling features using the target date minus 28 days as
 the cutoff. The caller supplies these features and tracks the target dates.
@@ -257,7 +272,20 @@ evaluation report and pins the SHA-256 of its trainer's
 feature files available. Update both settings and restart to change the
 model. Rejected models and inconsistent artifacts leave the service
 unavailable (HTTP 503). Unknown products or hierarchy mismatches return
-404. Invalid request fields return 422. This local demo has no authentication.
+404. Invalid request fields return 422.
+
+### Browser regression
+
+Run `npm --prefix frontend test` for the calculation and response checks.
+To run the full local Edge walkthrough with the pinned sample, build the
+frontend, then set `BROWSER_PASSWORD` to the same throwaway random value
+in two local shells. Start `python -m scripts.browser_fixture` in the first
+shell. In the second, enter `frontend` and run
+`npx playwright test browser.spec.mjs --timeout=60000`.
+The fixture creates a temporary database. Stop it after testing.
+The walkthrough checks the replay, comparison and mobile withdrawal at
+360, 768 and 1440 pixels. Review keyboard and screen-reader interaction
+with representative planners and analysts before release.
 
 ## CI/CD for the forecast API
 
@@ -302,6 +330,27 @@ for group in ci serve; do
     --no-annotate --output-file "requirements/$group-linux.txt"
 done
 ```
+
+### Workspace provisioning
+
+Configure a dedicated PostgreSQL database and a private
+`/etc/retailiq/production.env` readable by the deployment runner. Set
+`RETAIL_DATABASE` to a SQLAlchemy `postgresql+psycopg://` URL,
+`RETAIL_WORKSPACE`, `RETAIL_KEY`, `RETAIL_ORIGIN` (HTTPS origin without
+a trailing slash), `RETAIL_SUPPORT`, `RETAIL_SMTP` (SMTP over TLS on port
+465), `RETAIL_FROM` (also the SMTP login) and `RETAIL_SMTP_PASSWORD`.
+Leave `RETAIL_LOCAL` unset. Set `RETAIL_MFA=1` to challenge all roles.
+Do not forward client-supplied X-Probe headers through the reverse proxy.
+
+With these settings in the operator environment, run
+`python -m alembic upgrade head`. Bootstrap the first administrator with
+`python retail_setup.py EMAIL administrator --policies approved.json`.
+Use a JSON object with keys `Terms of Use`, `Acceptable Use` and
+`Privacy Notice`. Each value must contain approved English strings for
+`body`, `summary` and `version`. Bootstrap publishes them immediately.
+Keep policy approvals and secrets outside the source tree. The production
+probe checks configuration, current documents and administrator presence.
+Verify actual delivery, backups and restoration before enabling deployment.
 
 ### Enable deployment
 

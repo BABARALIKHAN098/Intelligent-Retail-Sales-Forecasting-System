@@ -2,6 +2,7 @@
 
 from threading import Lock
 from unittest.mock import Mock
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -24,6 +25,19 @@ def row():
     return result
 
 
+@pytest.fixture(autouse=True)
+def trusted_contract_tests(monkeypatch):
+    import app
+    original = app.install
+    def isolated(api):
+        deps = original(api)
+        for dependency in (deps[0], deps[2]):
+            api.dependency_overrides[dependency] = lambda: SimpleNamespace(grants=[["S", "A"]])
+        return deps
+    monkeypatch.setattr(app, "install", isolated)
+    monkeypatch.setenv("RETAIL_PROBE", "t"*32)
+
+
 @pytest.fixture
 def service():
     pipeline = object.__new__(PredictionPipeline)
@@ -42,9 +56,10 @@ def service():
 def test_startup_health_and_replay(service):
     loader = Mock(return_value=service)
     with TestClient(create_app(loader)) as client:
+        client.headers.update({"X-Retail": "1", "X-Probe": "t"*32})
         assert client.get("/health").json()["series_count"] == 1
-        assert client.get("/docs").status_code == 200
-        assert "/predict/features" in client.get("/openapi.json").json()["paths"]
+        assert client.get("/docs").status_code == 404
+        assert client.get("/openapi.json").status_code == 404
         result = client.post("/predict", json=dict(store_id="S", item_id="A"))
         assert result.status_code == 200
         assert result.json()["mode"] == "historical_replay"
@@ -61,6 +76,7 @@ def test_startup_health_and_replay(service):
 def test_features_order_and_validation(service):
     assert list(FeatureRow.model_fields) == service.names
     with TestClient(create_app(lambda: service)) as client:
+        client.headers.update({"X-Retail": "1", "X-Probe": "t"*32})
         def post(rows):
             return client.post("/predict/features", json={"rows": rows})
 
@@ -78,6 +94,7 @@ def test_features_order_and_validation(service):
 
 def test_unavailable_model_does_not_leak_startup_error():
     with TestClient(create_app(Mock(side_effect=ValueError("private path")))) as client:
+        client.headers.update({"X-Retail": "1", "X-Probe": "t"*32})
         for response in (client.get("/health"), client.post("/predict", json={
             "item_id": "A", "store_id": "S"
         })):

@@ -6,9 +6,12 @@ from datetime import date
 from typing import Annotated, Literal
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Request
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
+from workspace import install, check
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, FileResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, create_model
 
 from src.retail_forecasting.constants import SCHEMA_PATH
@@ -100,10 +103,13 @@ def create_app(loader=PredictionPipeline):
         api.state.pipeline = None
 
     api = FastAPI(
+        docs_url=None, redoc_url=None, openapi_url=None,
         title="Retail Demand Forecast API", version="1.0.0", lifespan=lifespan,
         description="Replay the saved 28-day holdout or score supplied forecast features. "
                     "Sample models are for diagnostics only.",
     )
+
+    forecast, authorized, analyst, probe = install(api)
 
     def ready():
         if getattr(api.state, "pipeline", None) is None:
@@ -122,26 +128,68 @@ def create_app(loader=PredictionPipeline):
 
     @api.get("/", include_in_schema=False)
     def index():
-        return RedirectResponse("/docs")
+        if not (frontend / "index.html").is_file():
+            raise HTTPException(503, "Build the RetailIQ frontend first.")
+        return FileResponse(frontend / "index.html")
+
+    frontend = Path(__file__).parent / "frontend" / "dist"
+    if (frontend / "assets").is_dir():
+        api.mount("/assets", StaticFiles(directory=frontend / "assets"))
+
+    @api.get("/api/catalog")
+    def catalog(user=Depends(authorized)):
+        service = ready()
+        return dict(**service.info, start=service.window["start"], end=service.window["end"],
+                    series=sorted(set(map(tuple, user.grants)).intersection(service.series)))
+
+    @api.get("/api/evaluation")
+    def evaluation(user=Depends(authorized)):
+        service = ready()
+        check(any(tuple(pair) in service.series for pair in user.grants))
+        metrics = getattr(service, "metrics", None) or {}
+        fields = ("mae", "rmse", "bias", "wape", "coverage", "wrmsse", "wrmsse_reason", "count")
+        check(all(isinstance(metrics.get(k), dict) and metrics[k].get("count") == len(service.series)*28
+                  for k in ("model", "baseline")), 503, "Evaluation unavailable.")
+        return dict(**service.info, population=len(service.series), start=service.window["start"],
+                    end=service.window["end"], improvement=metrics.get("mae_improvement_pct"),
+                    metrics={k: {f: metrics[k].get(f) for f in fields} for k in ("model", "baseline")})
+
+    @api.get("/api/diagnostics")
+    def diagnostics(user=Depends(analyst)):
+        service = ready()
+        check(any(tuple(pair) in service.series for pair in user.grants))
+        check(getattr(service, "diagnostics", None), 503, "Diagnostics unavailable.")
+        return dict(**service.info, days=service.diagnostics)
+
+    @api.get("/api/contract")
+    def contract(user=Depends(analyst)):
+        return FeatureRow.model_json_schema()["properties"]
 
     @api.get("/health", summary="Check readiness and the loaded model")
-    def health():
+    def health(request: Request):
         service = ready()
+        api.state.check_release()
+        if not probe(request):
+            return {"status": "ready"}
         return dict(status="ready", **service.info, series_count=len(service.series),
                     horizon=service.horizon, replay_start=service.window["start"],
                     replay_end=service.window["end"])
 
     @api.post("/predict", summary="Replay the evaluated 28-day window")
-    def predict(series: Series) -> Replay:
+    def predict(series: Series, user=Depends(forecast)) -> Replay:
         """Return historical holdout predictions for a known store and product."""
         service = ready()
+        if user and [series.store_id, series.item_id] not in user.grants:
+            raise UnknownSeries
         predictions = service.replay(series.store_id, series.item_id)
         return Replay(**service.info, **series.model_dump(), predictions=predictions)
 
     @api.post("/predict/features", summary="Score 1–28 engineered feature rows")
-    def predict_features(batch: FeatureBatch) -> Predictions:
+    def predict_features(batch: FeatureBatch, user=Depends(analyst)) -> Predictions:
         """Supply all predictors using the target day minus 28 cutoff. Results follow input order."""
         service = ready()
+        if any([r.store_id, r.item_id] not in user.grants for r in batch.rows):
+            raise UnknownSeries
         frame = pd.DataFrame([row.model_dump() for row in batch.rows])
         if service.info["model"] == "seasonal_naive" and frame["lag_28"].isna().any():
             raise HTTPException(422, "The seasonal model requires lag_28")

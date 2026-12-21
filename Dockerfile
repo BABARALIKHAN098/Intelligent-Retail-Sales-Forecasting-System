@@ -1,3 +1,10 @@
+FROM node:24-bookworm-slim AS ui
+WORKDIR /ui
+COPY frontend/package*.json ./
+RUN npm ci --no-audit
+COPY frontend/ ./
+RUN npm test && npm run build
+
 FROM python:3.12-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1
@@ -13,7 +20,9 @@ COPY requirements/serve-linux.txt requirements/
 RUN python -m pip install --no-cache-dir --only-binary=:all: -r requirements/serve-linux.txt \
     && python -m pip check
 
-COPY app.py schema.yaml params.yaml ./
+COPY app.py workspace.py workspace_db.py retail_setup.py alembic.ini schema.yaml params.yaml ./
+COPY migrations/ migrations/
+COPY --from=ui /ui/dist frontend/dist
 COPY config/config.yaml config/
 COPY src/retail_forecasting/ src/retail_forecasting/
 USER forecast

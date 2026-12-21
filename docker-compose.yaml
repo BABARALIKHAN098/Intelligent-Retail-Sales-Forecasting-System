@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_USER: retail
+      POSTGRES_DB: retail
+      POSTGRES_PASSWORD: ${RETAIL_DB_PASSWORD:?Set a URL-safe database password}
+    volumes:
+      - retail-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U retail -d retail"]
+      interval: 5s
+      retries: 15
+  web:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      RETAIL_DATABASE: postgresql+psycopg://retail:${RETAIL_DB_PASSWORD}@db/retail
+      RETAIL_KEY: ${RETAIL_KEY:?Set a Fernet key}
+      RETAIL_LOCAL: "1"
+      RETAIL_WORKSPACE: Planning workspace
+      RETAIL_ORIGIN: http://127.0.0.1:8000
+    command: ["sh","-c","python -m alembic upgrade head && exec python -m uvicorn app:app --host 0.0.0.0 --port 8000"]
+    volumes:
+      - ./artifacts/model_evaluation:/app/artifacts/model_evaluation:ro
+      - ./artifacts/model_trainer:/app/artifacts/model_trainer:ro
+      - ./artifacts/data_feature_engineering:/app/artifacts/data_feature_engineering:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+volumes:
+  retail-data:

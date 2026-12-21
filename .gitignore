@@ -227,3 +227,9 @@ __marimo__/
 /dataset/
 /artifacts/
 /logs/
+
+/frontend/node_modules/
+/frontend/dist/
+/frontend/test-results/
+/retailiq.db*
+/.retail*

@@ -6,3 +6,10 @@ pandas==3.1.2
 pyarrow==26.0.1
 lightgbm==4.7.0
 PyYAML==6.0.5
+
+argon2-cffi==25.1.0
+pyotp==2.9.0
+psycopg[binary]==3.2.10
+SQLAlchemy==2.1.10
+cryptography==50.0.2
+alembic==1.20.1

@@ -57,7 +57,23 @@ class PredictionPipeline:
         self.names = list(cfg.trainer.features.predictors)
         self.info = dict(model=trainer.best_model, scope=scope, decision=decision,
                          trainer_run_id=run, feature_version=cfg.trainer.features.version)
+        self.metrics = report.get("metrics")
         self.horizon = cfg.trainer.forecast_horizon
+        self.diagnostics = None
+        horizon_file = path.parent / "horizon.json"
+        if horizon_file.is_file():
+            import json
+            try:
+                days = json.loads(horizon_file.read_text(encoding="utf8"))
+                if len(days) == self.horizon and all(
+                    d["day"] == i and all(d[k]["count"] * self.horizon == self.metrics[k]["count"]
+                    and np.isfinite(d[k]["mae"]) for k in ("model", "baseline"))
+                    for i, d in enumerate(days, 1)
+                ):
+                    self.diagnostics = [dict(day=d["day"], model=d["model"]["mae"],
+                                             baseline=d["baseline"]["mae"]) for d in days]
+            except (ValueError, OSError, KeyError, TypeError):
+                pass  # Missing optional diagnostics must not disable replay.
         self.window = evidence.splits["test"]
         # Retain only the holdout predictors. Never serve sales or raw audit fields.
         self.series = {}
