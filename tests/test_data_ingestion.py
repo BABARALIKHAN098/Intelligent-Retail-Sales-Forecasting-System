@@ -115,7 +115,7 @@ def test_pipeline_handoff(config):
         decision.status = "passed"
         decision.snapshot_id = DataIngestion(config).run().snapshot_id
         transform.return_value.run.return_value.snapshot_id = decision.snapshot_id
-        result = TrainingPipeline().run()
+        result = TrainingPipeline().build_features()
         snapshot, inputs = validator.return_value.run.call_args.args
         assert snapshot == inputs["sales"].parent.parent.name
         assert set(inputs) == {"sales", "calendar", "prices"}
@@ -125,7 +125,7 @@ def test_pipeline_handoff(config):
         assert result is features.return_value.run.return_value
         (config.source_dir / config.files["calendar"].name).unlink()
         with pytest.raises(IngestionError) as failure:
-            TrainingPipeline().run()
+            TrainingPipeline().build_features()
         assert isinstance(failure.value.__cause__, FileNotFoundError)
         validator.return_value.run.assert_called_once()
 

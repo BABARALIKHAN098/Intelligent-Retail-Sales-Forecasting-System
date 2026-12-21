@@ -7,8 +7,9 @@ from ..entity.config_entity import (
     DataValidationConfig,
     FeatureEngineeringConfig,
     InputFile,
+    ModelTrainerConfig,
 )
-from ..exceptions import FeatureEngineeringError
+from ..exceptions import FeatureEngineeringError, ModelTrainerError
 from ..utils.common import read_yaml
 
 
@@ -17,6 +18,9 @@ class ConfigurationManager:
         config = read_yaml(config_path)
         params = read_yaml(params_path)
         schema = read_yaml(schema_path)
+        self.trainer = config.get("model_trainer", {})
+        self.trainer_params = params.get("model_trainer", {})
+        self.trainer_schema = schema.get("model_trainer", {})
         self.features = config.get("feature_engineering", {})
         self.feature_params = params.get("feature_engineering", {})
         self.feature_schema = schema.get("feature_engineering", {})
@@ -191,3 +195,65 @@ class ConfigurationManager:
             return cfg
         except (KeyError, ValueError, TypeError, AttributeError, OSError) as exc:
             raise FeatureEngineeringError(f"Invalid feature configuration: {exc}") from exc
+
+    def get_model_trainer_config(self) -> ModelTrainerConfig:
+        features = self.get_feature_engineering_config()
+        try:
+            p = self.trainer_params.copy()
+            s = self.trainer_schema
+            output = (PROJECT_ROOT / self.trainer["output_dir"]).resolve()
+            for folder in (
+                features.output_dir,
+                features.input_dir,
+                self.get_data_ingestion_config().source_dir,
+                self.get_data_ingestion_config().output_dir,
+                self.get_data_validation_config().report_dir,
+            ):
+                if output.is_relative_to(folder) or folder.is_relative_to(output):
+                    raise ValueError("Trainer output must be separate from input directories")
+            if (
+                s["feature_version"] != features.version
+                or s["target"] != features.target
+                or s["metrics"] != ["MAE", "RMSE", "WAPE"]
+                or p["primary_metric"] != "MAE"
+            ):
+                raise ValueError("Model schema does not match the feature and metric contract")
+            if any(
+                p[k] != features.horizon or type(p[k]) is not int
+                for k in ("forecast_horizon", "validation_days", "test_days")
+            ):
+                raise ValueError("Each split window must match the forecast horizon")
+            for key in ("threads", "max_partition_rows", "random_state"):
+                if type(p[key]) is not int or p[key] <= 0:
+                    raise ValueError(f"Invalid {key}")
+            expected = {
+                k for k, t, _ in features.columns if t == "string" and k in features.predictors
+            }
+            if set(s["categorical"]) != expected or p["partition_by"] != ["store_id", "cat_id"]:
+                raise ValueError("Incorrect categorical or partition columns")
+            candidates = p.pop("models")
+            if set(candidates) != {"lightgbm", "xgboost"}:
+                raise ValueError("Both tree candidates are required")
+            for name, values in candidates.items():
+                shape = "num_leaves" if name == "lightgbm" else "max_depth"
+                if (
+                    set(values) != {"n_estimators", "learning_rate", shape, "max_bin"}
+                    or any(
+                        type(values[k]) is not int or values[k] <= 0
+                        for k in ("n_estimators", shape, "max_bin")
+                    )
+                    or not 0 < values["learning_rate"] <= 1
+                ):
+                    raise ValueError(f"Invalid parameters for {name}")
+            p["partition_by"] = tuple(p["partition_by"])
+            return ModelTrainerConfig(
+                features,
+                output,
+                self.trainer["experiment_name"],
+                self.trainer["dagshub_repository"],
+                categorical=tuple(s["categorical"]),
+                models=tuple((k, tuple(v.items())) for k, v in candidates.items()),
+                **p,
+            )
+        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+            raise ModelTrainerError(f"Invalid model trainer configuration: {exc}") from exc

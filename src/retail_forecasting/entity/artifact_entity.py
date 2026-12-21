@@ -40,3 +40,19 @@ class FeatureEngineeringArtifact:
     dictionary_path: Path
     rows: int
     predictor_count: int
+
+
+@dataclass(frozen=True)
+class ModelTrainerArtifact:
+    snapshot_id: str
+    feature_run_id: str
+    run_id: str
+    status: str
+    model_path: Path
+    report_path: Path
+    best_model: str
+    metrics: dict
+    comparison_path: Path
+    experiment_id: str
+    mlflow_run_id: str
+    model_uri: str

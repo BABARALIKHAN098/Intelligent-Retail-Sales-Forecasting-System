@@ -146,6 +146,38 @@ actual inventory levels, supplier lead times, or unmet customer
 demand. Inventory optimization is therefore considered a potential
 extension requiring additional data or documented assumptions.
 
+## Forecast training
+
+Run `python -m pytest -q` for offline checks. The trainer tests use synthetic
+series and mock remote calls. Run `python main.py` for the full pipeline.
+The full pipeline creates a DagsHub run in the project configured in
+`config/config.yaml`. Set `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME`
+and `MLFLOW_TRACKING_PASSWORD` in the environment or the project-root
+`.env`. Existing environment values take precedence.
+
+The trainer stages at most 128 series per input batch in temporary Parquet
+shards. It fits one store and category at a time, rejecting partitions above
+the row limit in `params.yaml`. LightGBM bins a float32 matrix in a native
+Dataset. XGBoost uses a QuantileDMatrix for histogram training. The seasonal
+baseline reads the 28-day lag directly. Allow temporary disk space for the
+staged predictors and memory for one partition, its encoded matrix and the
+current estimator's working data.
+
+The boosters learn category codes separately on each fitting window.
+Unseen categories and missing history become NaN. Predictions are clipped
+at zero. All training scores exclude the first 28 days per series, where
+the baseline lacks history. Validation and holdout require complete coverage.
+The lowest validation MAE wins, with ties settled alphabetically. The
+winner is refitted through validation before the holdout is scored.
+
+Use only a completed `artifacts/model_trainer/<snapshot>/<run>/training_report.json`.
+Training and validation metrics describe selection. Test metrics describe
+the saved refit. The trainer compares downloaded model files byte for byte
+and checks predictions on the first three holdout rows per partition with
+relative tolerance 1e-5 and absolute tolerance 1e-6. The report is published
+after MLflow confirms successful closure. A failure report may include a
+remote run ID for troubleshooting.
+
 ## Project Status
 
 Currently under development.

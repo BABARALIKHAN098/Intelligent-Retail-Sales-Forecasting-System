@@ -4,15 +4,21 @@ from ..components.data_ingestion import DataIngestion
 from ..components.data_transformation import DataTransformation
 from ..components.data_validation import DataValidation
 from ..components.feature_engineering import FeatureEngineering
+from ..components.model_trainer import ModelTrainer
 from ..config.configuration import ConfigurationManager
-from ..entity.artifact_entity import FeatureEngineeringArtifact
+from ..entity.artifact_entity import FeatureEngineeringArtifact, ModelTrainerArtifact
 from ..exceptions import FeatureEngineeringError, ValidationError
 
 logger = logging.getLogger(__name__)
 
 
 class TrainingPipeline:
-    def run(self) -> FeatureEngineeringArtifact:
+    def run(self) -> ModelTrainerArtifact:
+        manager = ConfigurationManager()
+        trainer = ModelTrainer(manager.get_model_trainer_config())
+        return trainer.run(self.build_features())
+
+    def build_features(self) -> FeatureEngineeringArtifact:
         manager = ConfigurationManager()
         features = FeatureEngineering(manager.get_feature_engineering_config())
         artifact = DataIngestion(manager.get_data_ingestion_config()).run()

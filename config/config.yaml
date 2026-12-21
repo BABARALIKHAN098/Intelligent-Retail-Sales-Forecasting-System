@@ -17,3 +17,8 @@ data_transformation:
 
 feature_engineering:
   output_dir: artifacts/data_feature_engineering
+
+model_trainer:
+  output_dir: artifacts/model_trainer
+  experiment_name: retail-demand-forecasting
+  dagshub_repository: BABARALIKHAN098/Intelligent-Retail-Sales-Forecasting-System

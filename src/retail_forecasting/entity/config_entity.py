@@ -64,3 +64,21 @@ class FeatureEngineeringConfig:
     @property
     def predictors(self) -> tuple[str, ...]:
         return tuple(k for k, _, _ in self.columns if k != self.target and k not in self.audit)
+
+
+@dataclass(frozen=True)
+class ModelTrainerConfig:
+    features: FeatureEngineeringConfig
+    output_dir: Path
+    experiment_name: str
+    dagshub_repository: str
+    forecast_horizon: int
+    validation_days: int
+    test_days: int
+    random_state: int
+    primary_metric: str
+    partition_by: tuple[str, ...]
+    max_partition_rows: int
+    threads: int
+    categorical: tuple[str, ...]
+    models: tuple[tuple[str, tuple[tuple[str, int | float], ...]], ...]

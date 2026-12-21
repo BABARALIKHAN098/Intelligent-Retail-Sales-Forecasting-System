@@ -16,9 +16,9 @@ def main() -> int:
         logger.exception("Training pipeline stopped")
         return 1
     logger.info(
-        "Completed %d rows with %d predictors. Report %s",
-        result.rows,
-        result.predictor_count,
+        "Completed %s. Remote run %s. Report %s",
+        result.best_model,
+        result.mlflow_run_id,
         result.report_path,
     )
     return 0

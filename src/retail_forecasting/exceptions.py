@@ -46,3 +46,7 @@ class TransformationError(PipelineError):
 
 class FeatureEngineeringError(PipelineError):
     """Feature configuration, computation or verified publication failed."""
+
+
+class ModelTrainerError(PipelineError):
+    """A fit, evaluation or required remote tracking operation failed."""

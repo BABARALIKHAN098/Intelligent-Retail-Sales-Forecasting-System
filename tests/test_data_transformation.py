@@ -58,7 +58,7 @@ def test_pipeline_warning_and_reconciliation(manager, caplog):
         ),
         caplog.at_level(logging.INFO),
     ):
-        artifact = TrainingPipeline().run()
+        artifact = TrainingPipeline().build_features()
     assert artifact.rows == 4 and artifact.status == "completed"
     feature_report = json.loads(artifact.report_path.read_text())
     assert artifact.predictor_count == 38
@@ -98,7 +98,7 @@ def test_mandatory_failure_stops_pipeline(manager):
         ),
         pytest.raises(ValidationError, match="Validation failed"),
     ):
-        TrainingPipeline().run()
+        TrainingPipeline().build_features()
     assert not manager.get_data_transformation_config().output_dir.exists()
 
 
@@ -164,7 +164,7 @@ def test_all_zero_snapshot(manager):
         "src.retail_forecasting.pipeline.training_pipeline.ConfigurationManager",
         return_value=manager,
     ):
-        artifact = TrainingPipeline().run()
+        artifact = TrainingPipeline().build_features()
     feature_report = json.loads(artifact.report_path.read_text())
     assert artifact.predictor_count == 38
     assert feature_report["transformation_run"] == artifact.transformation_run_id

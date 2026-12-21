@@ -20,3 +20,24 @@ feature_engineering:
   trend_window: 7
   compression: snappy
   log_every_parts: 10
+
+model_trainer:
+  forecast_horizon: 28
+  validation_days: 28
+  test_days: 28
+  random_state: 42
+  primary_metric: MAE
+  partition_by: [store_id, cat_id]
+  max_partition_rows: 3000000
+  threads: 3
+  models:
+    lightgbm:
+      n_estimators: 500
+      learning_rate: 0.05
+      num_leaves: 31
+      max_bin: 63
+    xgboost:
+      n_estimators: 500
+      learning_rate: 0.05
+      max_depth: 6
+      max_bin: 64

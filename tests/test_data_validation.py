@@ -136,11 +136,11 @@ def test_validation(tmp_path):
         snapshot.snapshot_id = "mini"
         snapshot.training = files
         transform.return_value.run.return_value.snapshot_id = "mini"
-        assert TrainingPipeline().run() is features.return_value.run.return_value
+        assert TrainingPipeline().build_features() is features.return_value.run.return_value
         assert transform.return_value.run.call_args.args[1] is files
         files["prices"].unlink()
         with pytest.raises(ValidationError, match="Validation error"):
-            TrainingPipeline().run()
+            TrainingPipeline().build_features()
         transform.return_value.run.assert_called_once()
         features.return_value.run.assert_called_once_with(transform.return_value.run.return_value)
     missing = validate()

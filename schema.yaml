@@ -77,3 +77,9 @@ feature_engineering:
     price_missing_flag: {type: int8, nullable: true}
     weekly_price_change: {type: float, nullable: true}
     history_days_available: {type: int32, nullable: false}
+
+model_trainer:
+  feature_version: m5-features-v1
+  target: sales
+  metrics: [MAE, RMSE, WAPE]
+  categorical: [item_id, dept_id, cat_id, store_id, state_id, event_name_1, event_type_1, event_name_2, event_type_2]
