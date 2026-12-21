@@ -1,154 +1,129 @@
+# RetailIQ — Retail demand forecasting and MLOps
 
-# RetailIQ — End-to-End Retail Demand Forecasting System
+RetailIQ lets a retail planner select a store and product, inspect 28 daily sales estimates, and see how the model performed against a simple seasonal forecast. The same repository contains the Python pipeline that prepares the data, trains competing models, records experiments, and verifies the model served by the web application.
 
-## Project Overview
+> **Historical demonstration.** The configured LightGBM model replays March 28 through April 24, 2016 for four products at store `CA_1`. The sample is marked `diagnostic_only`. These estimates cover past dates and must not be used to place orders.
 
-RetailIQ is an end-to-end Machine Learning project designed to forecast future retail product sales using historical sales data, product prices, seasonal patterns, holidays, and special events.
+[Product walkthrough](#product-walkthrough) · [Architecture](#architecture) · [Data and modeling](#data-and-modeling) · [Local setup](#retailiq-local-workspace) · [Training](#forecast-training) · [Deployment](#cicd-for-the-forecast-api)
 
-The project aims to help retail businesses make data-driven inventory decisions, reduce operational costs, and improve product availability.
+## Product walkthrough
 
-Beyond model development, this project focuses on building a scalable, modular, and production-ready ML system using MLOps best practices.
+### 1. Sign in to the workspace
 
-## Problem Statement
+RetailIQ is an invitation-only workspace. Staff sign in with a work email and password. Administrators complete an authenticator challenge, and organizations can require it for all roles. On first access, users review the applicable policies before opening forecasts. Declining optional data use leaves forecasting available.
 
-Retail businesses manage thousands of products across multiple stores. Accurately predicting future product demand is challenging due to changing customer behavior, seasonal trends, pricing fluctuations, and special events.
+![RetailIQ sign-in page with work email, password, recovery and administrator contact options](picture_of_project/login_page.png)
 
-Inaccurate demand forecasting can lead to:
+### 2. Explore daily demand
 
-- **Overstocking:** Excess inventory and increased storage costs.
-- **Understocking:** Product shortages and lost sales opportunities.
-- **Financial Losses:** Unsold inventory and inefficient resource allocation.
-- **Poor Inventory Planning:** Difficulty determining future stock requirements.
-- **Customer Dissatisfaction:** Unavailability of products when customers need them.
+Select an assigned **Store** and **Item**, then choose **View forecast**. The chart shows the shape of daily demand. Switch to **Table** to inspect each date, weekday and predicted quantity. Changing the selection clears the previous result.
 
-### Proposed Solution
+![Demand forecast for CA_1 and HOBBIES_1_001 showing the replay warning, summary figures and daily line chart](picture_of_project/forecasts.png)
 
-Develop an end-to-end Machine Learning system capable of forecasting daily product sales for the next 28 days across multiple retail stores, enabling businesses to make more informed inventory planning decisions.
+For `HOBBIES_1_001` at `CA_1`, the model estimates **30.40 units** over 28 days, averaging **1.09 units per day**. The highest estimate is **2.38 units on April 11**. Fractional units represent expected sales. RetailIQ computes the summary from the original predictions before rounding the displayed values.
 
-## Dataset Description
+### 3. Compare the model with a seasonal baseline
 
-This project uses the M5 Forecasting – Accuracy dataset, which contains historical Walmart retail sales data from 2011 to 2016.
+The performance screen answers a different question from the item chart. It measures errors across **four store–item series × 28 days = 112 holdout observations**. The seasonal baseline predicts each day's sales by repeating the value observed 28 days earlier.
 
-**Dataset Source:** [Kaggle — M5 Forecasting Accuracy](https://www.kaggle.com/competitions/m5-forecasting-accuracy/data)
+![Model performance screen comparing LightGBM and the seasonal baseline across 112 holdout observations](picture_of_project/performance.png)
 
-### Dataset Statistics
+| Holdout measure | LightGBM | Seasonal baseline | What it tells the planner |
+|---|---:|---:|---|
+| Mean absolute error (MAE) | 0.886 | 1.045 | Average absolute error in units per item per day |
+| Root mean squared error (RMSE) | 1.249 | 1.606 | Error in units with greater weight on large misses |
+| Weighted absolute percentage error (WAPE) | 103.35% | 121.88% | Total absolute error divided by total observed sales |
+| Signed bias | +0.143 | +0.080 | Average predicted units minus observed units |
+| Coverage | 100% | 100% | Share of holdout observations scored |
 
-| Attribute | Description |
+**LightGBM reduced MAE by 15.20% on this holdout.** It also overpredicted by more units on average than the baseline. WAPE above 100% means the sum of absolute errors exceeded total observed sales. Together, these results show why a relative improvement alone cannot establish future accuracy.
+
+The sample lacks the complete M5 hierarchy, so weighted root mean squared scaled error (WRMSSE) is unavailable. A full evaluation must meet the [acceptance criteria](#evaluate-a-saved-forecast) before deployment.
+
+### 4. Manage sessions and privacy
+
+Users can check session expiry, end other sessions, sign out, inspect policy decisions and submit privacy requests. Each request has a reference and status. The pictured account has optional tracking disabled.
+
+![Account and privacy page showing the planner's active session, sign-out controls, optional data use and decision history](picture_of_project/account%20and%20privacy.png)
+
+### Workspace roles
+
+| Role | Available actions |
 |---|---|
-| Data Source | Walmart |
-| Unique Products | 3,049 |
-| Retail Stores | 10 |
-| Product-Store Time Series | 30,490 |
-| States | California, Texas, Wisconsin |
-| Product Categories | Foods, Household, Hobbies |
-| Historical Period | 2011–2016 |
-| Forecast Horizon | 28 Days |
-| Problem Type | Time-Series Forecasting / Regression |
+| Planner | View assigned store–item forecasts, compare aggregate performance and manage personal settings. |
+| Analyst | Use planner features, inspect forecast-day errors and score up to 28 ordered feature rows per request. |
+| Administrator | Invite staff, assign access, suspend accounts, publish policy versions, review requests and inspect audit events. Forecast access requires explicit assignments. |
 
-### Dataset Files
+FastAPI checks the session, policy decisions, role and relevant assignments on protected requests. The application stores password hashes using Argon2 and manages sessions on the server. Each deployment uses a separate workspace database and forecast bundle.
 
-| File Name | Description |
+## Architecture
+
+Training and serving have separate entry points. [`main.py`](main.py) builds or evaluates a model. [`app.py`](app.py) serves the compiled React application and loads an explicitly selected local model. Opening the dashboard requires neither retraining nor an MLflow login.
+
+```mermaid
+flowchart TD
+    A[M5 CSV files] --> B[Ingestion and validation]
+    B --> C[Transformation and feature engineering]
+    C --> D[Time-based model selection and refit]
+    D --> E[Holdout evaluation]
+    D --> F[MLflow on DagsHub]
+    E --> F
+    E --> G[Local evaluation report and model bundle]
+    C --> H[Holdout features]
+    G --> I[FastAPI prediction pipeline]
+    H --> I
+    J[React workspace] <-->|Same-origin HTTP API| I
+    I <--> K[(Accounts, sessions and policy records)]
+```
+
+| Layer | Implementation | Where to look |
+|---|---|---|
+| Web interface | React, TypeScript, Vite, Tailwind CSS, Recharts and Lucide | [Frontend](frontend/) |
+| HTTP API | FastAPI, Pydantic and Uvicorn | [Routes and request schemas](app.py) |
+| Identity and privacy | SQLAlchemy, Alembic, PostgreSQL or local SQLite, Argon2 and TOTP | [Workspace services](workspace.py), [database](workspace_db.py), [migrations](migrations/) |
+| Data and modeling | Python, pandas, NumPy, PyArrow, LightGBM and XGBoost | [Pipeline stages](src/retail_forecasting/components/), [orchestration](src/retail_forecasting/pipeline/) |
+| Experiment tracking | MLflow and DagsHub | [Training and evaluation configuration](config/config.yaml) |
+| Testing and delivery | pytest, Vitest, Playwright, Docker, GitHub Actions and GitHub Container Registry | [Tests](tests/), [workflow](.github/workflows/ci.yaml), [rollout](scripts/rollout.py) |
+
+## Data and modeling
+
+### Source and scope
+
+The [M5 Forecasting – Accuracy dataset](https://www.kaggle.com/competitions/m5-forecasting-accuracy/data) contains Walmart sales histories from 2011 to 2016. The full dataset covers 3,049 products across 10 stores in California, Texas and Wisconsin, giving 30,490 store–item series. Products belong to Foods, Household or Hobbies. The dashboard sample covers only a small subset of this population.
+
+The target is **units sold for one product at one store on one day**. Sales records alone cannot reveal unmet demand during stockouts. Reorder quantities would also require inventory levels, supplier lead times and replenishment rules.
+
+For a new training run, place the five CSV files in the project-root `dataset/` directory. The dataset and generated `artifacts/` are excluded from Git.
+
+| File | Contents |
 |---|---|
-| `sales_train_validation.csv` | Historical daily product sales |
-| `sales_train_evaluation.csv` | Extended historical sales data |
-| `calendar.csv` | Calendar information, holidays, and special events |
-| `sell_prices.csv` | Weekly product selling prices across stores |
-| `sample_submission.csv` | Expected forecast submission format |
+| `sales_train_validation.csv` | Daily unit sales and product hierarchy identifiers |
+| `sales_train_evaluation.csv` | Extended sales history |
+| `calendar.csv` | Dates, weeks, events and state-specific SNAP indicators |
+| `sell_prices.csv` | Weekly selling prices by store and item |
+| `sample_submission.csv` | Competition identifiers and forecast column layout |
 
-### Input Features
+### From sales history to a verified forecast
 
-- Product ID
-- Store ID
-- State ID
-- Category ID
-- Department ID
-- Historical daily sales
-- Product selling prices
-- Calendar information
-- Holidays and special events
-- SNAP program indicators
-- Lag features
-- Rolling statistics
-- Seasonal features
+1. **Ingest and validate.** Read the configured files, record a dataset snapshot and check inputs against the [schema](schema.yaml). Validation reports help locate data problems before training.
+2. **Transform.** Organize sales by store, product and day, then join calendar and price information. Batch processing limits how much data each stage handles at once.
+3. **Build features.** Use product hierarchy, calendar events, SNAP indicators, price history and sales patterns. The [feature settings](params.yaml) include lags of 28, 35, 42, 56 and 364 days and rolling windows of 7, 28 and 56 days.
+4. **Respect the forecast cutoff.** For a target day, use sales history only through that day minus 28 days. For example, the April 24 replay can use sales through March 27. This keeps outcomes from the replay window out of its history features.
+5. **Select and refit.** Compare LightGBM, XGBoost and the seasonal baseline on a chronological 28-day validation window. Refit the lowest-MAE candidate through validation and score the separate 28-day holdout.
+6. **Evaluate and serve.** Record the model and evaluation as linked MLflow runs. The API checks the selected report, model identity, scope and bundle digest before serving predictions. Publishing an evaluation does not change the active model automatically.
 
-### Target Variable
+### Choose a starting point
 
-The target variable is the number of product units sold per day.
-
-The model will forecast daily product sales for the next 28 days.
-
-## Project Objectives
-
-- Build an automated data ingestion pipeline.
-- Implement data validation and quality checks.
-- Perform exploratory data analysis (EDA).
-- Develop a robust data preprocessing pipeline.
-- Implement time-series feature engineering.
-- Train and compare multiple Machine Learning models.
-- Perform hyperparameter optimization.
-- Prevent data leakage using time-based validation.
-- Track experiments and model performance.
-- Develop a modular training and prediction pipeline.
-- Deploy the trained model through a REST API.
-- Implement containerization and CI/CD.
-- Monitor model performance and data drift.
-
-## Planned Technology Stack
-
-| Category | Technologies |
-|---|---|
-| Programming Language | Python |
-| Data Processing | Pandas, NumPy |
-| Data Visualization | Matplotlib, Seaborn |
-| Machine Learning | Scikit-learn, XGBoost, LightGBM |
-| Experiment Tracking | MLflow |
-| API Development | FastAPI |
-| Containerization | Docker |
-| CI/CD | GitHub Actions |
-| Version Control | Git, GitHub |
-| Configuration Management | YAML |
-| Testing | Pytest |
-
-## Machine Learning Workflow
-
-1. Data Ingestion
-2. Data Validation
-3. Exploratory Data Analysis
-4. Data Transformation
-5. Feature Engineering
-6. Model Training
-7. Hyperparameter Optimization
-8. Model Evaluation
-9. Prediction Pipeline
-10. Model Deployment
-11. Monitoring
-
-## Evaluation Metrics
-
-The forecasting models will be evaluated using:
-
-- Mean Absolute Error (MAE)
-- Root Mean Squared Error (RMSE)
-- Weighted Root Mean Squared Scaled Error (WRMSSE)
-
-## Expected Business Impact
-
-- Improved demand forecasting.
-- Better inventory planning.
-- Reduced risk of overstocking and stock shortages.
-- More informed retail business decisions.
-- Improved operational efficiency.
-
-## Project Scope and Limitations
-
-The original dataset contains historical sales data rather than
-actual inventory levels, supplier lead times, or unmet customer
-demand. Inventory optimization is therefore considered a potential
-extension requiring additional data or documented assumptions.
+| Goal | Start here | Required inputs |
+|---|---|---|
+| Explore the interface | [Local workspace](#retailiq-local-workspace) | A matching local evaluation, trained bundle and feature artifacts |
+| Build a model from source | [Forecast training](#forecast-training) | M5 CSVs, Python dependencies and DagsHub credentials |
+| Recheck a saved model | [Evaluate a saved forecast](#evaluate-a-saved-forecast) | Training report, original artifacts and tracking credentials |
+| Test without the full dataset | [Local image smoke test](#test-a-local-image-on-linux-x86-64) | Docker and a Python environment for the synthetic fixture |
 
 ## Forecast training
 
-Run `python -m pytest -q` for offline checks. The trainer tests use synthetic
+Install the project dependencies with `python -m pip install -r requirements.txt` in a Python 3.12 environment. Run `python -m pytest -q` for offline checks. The trainer tests use synthetic
 series and mock remote calls. Run `python main.py` for the full pipeline.
 The full pipeline trains a model and creates linked training and evaluation
 runs in the DagsHub project configured in
@@ -215,7 +190,7 @@ Full-history scoring uses temporary disk space for daily aggregates across
 
 ## RetailIQ local workspace
 
-The local review plan and screenshots live under the Git-ignored `spec/` directory.
+For a fresh clone, first restore the matching artifacts or train and evaluate a model and update the report path and digest in `config/config.yaml`. The UI build alone does not include a trained model.
 Run from the project root with Node.js 24+ and the activated Python 3.12
 environment. Keep the three configured model artifact directories available.
 
@@ -382,7 +357,7 @@ authenticated proxy is configured.
 
 ## Project Status
 
-Currently under development.
+RetailIQ currently serves a historical sample. The automated workflow tests a synthetic model, and the production rollout requires a full, accepted evaluation. Before organizational use, verify PostgreSQL migrations, email delivery, HTTPS, backup restoration, accessibility and approved privacy policies in the intended environment.
 
 ## Author
 
