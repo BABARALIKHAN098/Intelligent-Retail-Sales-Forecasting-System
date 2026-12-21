@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 
 from src.retail_forecasting.components.feature_engineering import FeatureEngineering
+from src.retail_forecasting.components.model_evaluation import ModelEvaluation
 from src.retail_forecasting.components.model_trainer import (
     ModelTrainer,
     choose,
@@ -116,6 +117,31 @@ def test_chronology(training):
     assert vocabulary(frame.iloc[:2], ["item_id"]) == {"item_id": ["a"]}
 
 
+def test_sample_keeps_recent_dates_and_complete_holdout(training, tmp_path):
+    from src.retail_forecasting.components.training_data import (
+        inspect_features, prepare, read_window, sample_window,
+    )
+
+    cfg, artifact = training
+    report, _, full = inspect_features(artifact, cfg)
+    window, splits = sample_window(report, 1, 245, cfg)
+    assert splits["train"]["rows"] == 189
+    for name in ("validation", "test"):
+        assert splits[name]["rows"] == 28
+        assert splits[name]["start"] == full[name]["start"]
+        assert splits[name]["end"] == full[name]["end"]
+    groups, _ = prepare(artifact, report, cfg, tmp_path, window)
+    parts, = groups.values()
+    actual = read_window(parts, 245, 0, 245)
+    source = pd.read_parquet(artifact.output_dir / report["parts"][0]["file"])
+    expected = source.iloc[:report["days"]].tail(245)
+    np.testing.assert_array_equal(actual["sales"], expected["sales"])
+    with pytest.raises(ValueError):
+        sample_window(report, 1, 56, cfg)
+    with pytest.raises(ValueError):
+        sample_window(report, report["series"] + 1, 245, cfg)
+
+
 def test_metrics_and_selection():
     scores = Scores(2)
     scores.update(np.array([0, 2, 0, 2]), np.array([1, 2, 0, 0]))
@@ -207,10 +233,14 @@ def test_invalid_features_do_not_open_run(training):
 
 
 def test_pipeline_handoff():
-    with patch.object(TrainingPipeline,"build_features") as features,patch.object(ModelTrainer,"run") as train:
-        assert TrainingPipeline().run() is train.return_value
+    with (patch.object(TrainingPipeline, "build_features") as features,
+          patch.object(ModelTrainer, "run") as train,
+          patch.object(ModelEvaluation, "run") as evaluate):
+        assert TrainingPipeline().run() is evaluate.return_value
+        evaluate.assert_called_once_with(train.return_value, features.return_value)
         train.assert_called_once_with(features.return_value)
         features.side_effect=ValueError("upstream failed")
         with pytest.raises(ValueError):
             TrainingPipeline().run()
         train.assert_called_once()
+        evaluate.assert_called_once()

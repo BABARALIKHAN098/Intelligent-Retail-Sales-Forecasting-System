@@ -22,7 +22,7 @@ from ..utils.common import file_hash
 from ..utils.logger import get_logger
 from .forecast_model import ForecastBundle, encode, predict_matrix
 from .trainer_tracking import Tracking
-from .training_data import Scores, inspect_features, prepare, read_window, require
+from .training_data import Scores, inspect_features, prepare, read_window, require, sample_window
 
 logger = get_logger(__name__)
 BASELINE = "seasonal_naive"
@@ -109,7 +109,7 @@ class ModelTrainer:
             yv = validation[cfg.features.target].to_numpy(copy=True)
             del data, validation
             baseline = x[:, self.names.index("lag_28")]
-            available = np.isfinite(baseline)
+            available = np.tile(np.arange(cutoff) >= cfg.forecast_horizon, len(y) // cutoff)
             train[BASELINE].update(y[available], baseline[available])
             valid[BASELINE].update(yv, predict_matrix(BASELINE, None, xv, self.names, cfg.threads))
             for kind in self.candidates[1:]:
@@ -305,7 +305,8 @@ class ModelTrainer:
             )
             self._verify_model(downloaded, sample, expected)
 
-    def run(self, artifact: FeatureEngineeringArtifact) -> ModelTrainerArtifact:
+    def run(self, artifact: FeatureEngineeringArtifact, *,
+            sample_size: tuple[int, int] | None = None) -> ModelTrainerArtifact:
         cfg = self.config
         start = time.perf_counter()
         local_id = uuid4().hex
@@ -316,6 +317,9 @@ class ModelTrainer:
                 "Starting model training feature_run=%s trainer_run=%s", artifact.run_id, local_id
             )
             r, meta, splits = inspect_features(artifact, cfg)
+            window = None
+            if sample_size is not None:
+                window, splits = sample_window(r, *sample_size, cfg)
             tracking = Tracking(cfg)
             tags = dict(
                 snapshot_id=artifact.snapshot_id,
@@ -326,6 +330,8 @@ class ModelTrainer:
                 feature_version=r["version"],
                 git_commit=revision(),
             )
+            if window:
+                tags["data_scope"] = f"sample: first {window['series']} series, last {window['days']} days"
             tracking.start(local_id, tags)
             logger.info("MLflow experiment=%s run=%s", tracking.experiment_id, tracking.run_id)
             destination = cfg.output_dir / artifact.snapshot_id / local_id
@@ -345,6 +351,8 @@ class ModelTrainer:
                 xgboost_objective="reg:squarederror",
                 xgboost_tree_method="hist",
             )
+            if window:
+                params.update(data_scope=tags["data_scope"], sample_rows=window["rows"])
             for name, settings in cfg.models:
                 params.update({f"{name}_{k}": v for k, v in settings})
             for name, spec in splits.items():
@@ -363,7 +371,9 @@ class ModelTrainer:
                 tracking.upload(folder / name)
             tracking.verify(counts, params.copy(), initial_files)
             with TemporaryDirectory(prefix="retail-fit-") as tmp:
-                groups, hashes = prepare(artifact, r, cfg, Path(tmp))
+                groups, hashes = prepare(artifact, r, cfg, Path(tmp), window)
+                if window:
+                    r = window
                 save(folder / "input_hashes.json", hashes)
                 logger.info("All %d rows staged in %d partitions", r["rows"], len(groups))
                 tracking.log_values({}, {"total_partitions": len(groups)})

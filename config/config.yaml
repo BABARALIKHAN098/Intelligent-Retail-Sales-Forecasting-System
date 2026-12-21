@@ -18,6 +18,14 @@ data_transformation:
 feature_engineering:
   output_dir: artifacts/data_feature_engineering
 
+model_evaluation:
+  output_dir: artifacts/model_evaluation
+
+# Explicit local demo selection. Change the report and digest together.
+prediction:
+  evaluation_report: artifacts/model_evaluation/78f8d5cdbe51407852af0bcb4c8d742131f64de0d73f88699ff8e98b09cc8dc4/7fcef6d423c54eed8b5ebd5248ab2112/cc81b7cc53514d3dafbd9512a03dc766/evaluation_report.json
+  bundle_sha256: b1f7f1ed5ea2f60ea2c27cd76045f7e93c69394a508852cc1a48aee30b8165f0
+
 model_trainer:
   output_dir: artifacts/model_trainer
   experiment_name: retail-demand-forecasting

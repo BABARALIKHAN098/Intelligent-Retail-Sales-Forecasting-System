@@ -82,3 +82,13 @@ class ModelTrainerConfig:
     threads: int
     categorical: tuple[str, ...]
     models: tuple[tuple[str, tuple[tuple[str, int | float], ...]], ...]
+
+
+@dataclass(frozen=True)
+class ModelEvaluationConfig:
+    trainer: ModelTrainerConfig
+    output_dir: Path
+    series_batch_size: int
+    min_mae_improvement_pct: float
+    rtol: float
+    atol: float

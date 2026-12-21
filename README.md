@@ -150,7 +150,8 @@ extension requiring additional data or documented assumptions.
 
 Run `python -m pytest -q` for offline checks. The trainer tests use synthetic
 series and mock remote calls. Run `python main.py` for the full pipeline.
-The full pipeline creates a DagsHub run in the project configured in
+The full pipeline trains a model and creates linked training and evaluation
+runs in the DagsHub project configured in
 `config/config.yaml`. Set `MLFLOW_TRACKING_URI`, `MLFLOW_TRACKING_USERNAME`
 and `MLFLOW_TRACKING_PASSWORD` in the environment or the project-root
 `.env`. Existing environment values take precedence.
@@ -177,6 +178,158 @@ and checks predictions on the first three holdout rows per partition with
 relative tolerance 1e-5 and absolute tolerance 1e-6. The report is published
 after MLflow confirms successful closure. A failure report may include a
 remote run ID for troubleshooting.
+
+## Evaluate a saved forecast
+
+To replay a completed training run without rebuilding features or fitting any
+models, supply its local report path. Replace both placeholders with the
+IDs from the saved run.
+
+```powershell
+.\venv\python.exe main.py --evaluate-report "artifacts/model_trainer/<snapshot>/<trainer_run>/training_report.json"
+```
+
+Keep the original feature parts, trainer folder and DagsHub credentials
+available. The evaluator verifies the remote model against the local files,
+replays the same 28-day holdout, and checks that the results agree with the
+trainer. This is a reproducibility check on the original test window.
+Each invocation creates one evaluation run linked to the finished trainer.
+
+In MLflow, compare `model_mae` with `baseline_mae` and check
+`mae_improvement_pct`. The baseline repeats sales from 28 days earlier.
+Positive bias means overforecasting. See `horizon.json`, `slices.json` and
+the plots for errors by day, store and category. Undefined ratios have a
+reason in the JSON report and are omitted from numeric MLflow metrics.
+
+| Decision | Meaning | Exit code |
+|---|---|---|
+| `diagnostic_only` | Sample replay. The full hierarchy is unavailable. | 0 |
+| `accepted` | Full run with valid WRMSSE and strictly lower MAE meeting the minimum improvement in `params.yaml`. | 0 |
+| `rejected` | Evaluation completed, but the full run missed a requirement. | 2 |
+| Execution failure | Verification, inference or publication failed. | 1 |
+
+After successful remote closure, read the local report at
+`artifacts/model_evaluation/<snapshot>/<trainer_run>/<evaluation_run>/evaluation_report.json`.
+Full-history scoring uses temporary disk space for daily aggregates across
+12 hierarchy levels. Evaluation never automatically deploys a model.
+
+## Local prediction API
+
+Start the FastAPI service from the project root in the project environment.
+This command serves the pinned local model without starting training or
+contacting DagsHub.
+
+```powershell
+python -m uvicorn app:app --host 127.0.0.1 --port 8000
+```
+
+Open [Swagger UI](http://127.0.0.1:8000/docs) to try the endpoints.
+
+| Route | Purpose |
+|---|---|
+| `GET /health` | Check readiness, loaded model, evaluation decision, series count and replay dates. |
+| `POST /predict` | Replay the saved 28-day holdout for one store and item. |
+| `POST /predict/features` | Predict units for 1–28 supplied feature rows in request order. |
+
+Try the saved sample in PowerShell.
+
+```powershell
+$body = @{ store_id = 'CA_1'; item_id = 'HOBBIES_1_001' } | ConvertTo-Json
+$result = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8000/predict' -ContentType 'application/json' -Body $body
+$result.predictions
+```
+
+The configured sample covers store `CA_1` and items `HOBBIES_1_001` through
+`HOBBIES_1_004`. The replay returns dates from March 28 through April 24,
+2016. Each `predicted_sales` value is expected demand in units. The
+`diagnostic_only` decision applies to both routes.
+
+For other target dates, send a JSON object with a `rows` array to
+`/predict/features`. Supply all 38 fields listed under `FeatureRow` in Swagger
+for each row, including explicit nulls for unavailable nullable fields.
+Generate lags and rolling features using the target date minus 28 days as
+the cutoff. The caller supplies these features and tracks the target dates.
+Omit actual sales, contemporaneous prices and audit columns.
+
+The `prediction` section of `config/config.yaml` selects a completed local
+evaluation report and pins the SHA-256 of its trainer's
+`model/artifacts/forecast.zip`. Keep the original evaluation, trainer and
+feature files available. Update both settings and restart to change the
+model. Rejected models and inconsistent artifacts leave the service
+unavailable (HTTP 503). Unknown products or hierarchy mismatches return
+404. Invalid request fields return 422. This local demo has no authentication.
+
+## CI/CD for the forecast API
+
+[GitHub Actions](.github/workflows/ci.yaml) runs the following jobs in order.
+
+| Trigger | What runs |
+|---|---|
+| Pull request to `main` or manual workflow dispatch | Run the Python 3.12 tests, build the Linux x86-64 Docker image and test the running API with a disposable synthetic model. |
+| Push to `main` | Run the same checks, then publish the exact tested image to GitHub Container Registry (GHCR) with the commit SHA as its tag. The job summary includes the digest. |
+| Successful push pipeline with deployment enabled | Pull the image by digest on the production runner, verify the candidate, then switch the service and check it again. |
+
+The test fixture uses one synthetic series and mocked tracking. CI requires
+no DagsHub credentials, datasets or saved models. Publication uses the
+workflow's `GITHUB_TOKEN` with `packages: write` on the publish job. Allow the
+repository to write its GHCR package. The container includes the application
+and configuration. Supply evaluation, training and feature artifacts as
+read-only mounts. The application runs as UID 10001.
+
+### Test a local image on Linux x86-64
+
+With Docker and Python 3.12 available, run these commands in a clean
+environment from the project root. The temporary directory contains only
+synthetic test data and can be discarded afterwards.
+
+```bash
+python -m pip install -r requirements/ci-linux.txt
+python -m pytest -q
+docker build -t forecast:local .
+fixture="$(mktemp -d)/fixture"
+python -m scripts.ci_fixture "$fixture"
+python scripts/rollout.py smoke forecast:local "$fixture"
+```
+
+To update dependencies, edit the direct requirements in `requirements/`
+and regenerate both Linux dependency lists with uv. Commit the resulting
+files together.
+
+```bash
+for group in ci serve; do
+  uv pip compile "requirements/$group.txt" --python-version 3.12 \
+    --python-platform x86_64-manylinux_2_36 --only-binary :all: \
+    --no-annotate --output-file "requirements/$group-linux.txt"
+done
+```
+
+### Enable deployment
+
+Deployment is disabled by default. The current diagnostic sample can pass
+CI but cannot replace the production service.
+
+1. Select a completed **full, accepted** evaluation and its bundle digest in
+   `config/config.yaml`. Stage its artifacts on the deployment host, keeping
+   the same directory structure and earlier releases for rollback.
+2. Configure a trusted GitHub Actions Linux x64 runner with the custom label
+   `retail-forecast`, Python 3.12 and access to the local Docker daemon.
+   Restrict the runner to trusted deployments. Protect the `production`
+   environment and limit deployment to `main`.
+3. Set the following GitHub Actions variables. Enable deployment last.
+
+| Variable | Value |
+|---|---|
+| `FORECAST_ARTIFACTS_DIR` | Absolute host directory containing `model_trainer`, `model_evaluation` and `data_feature_engineering`, readable by UID 10001 |
+| `FORECAST_STORE_ID`, `FORECAST_ITEM_ID` | A valid store and product for the production prediction check |
+| `FORECAST_DEPLOY_ENABLED` | Repository variable set to `true` to deploy on pushes to `main` |
+
+The [rollout script](scripts/rollout.py) checks readiness, model acceptance
+and 28 predictions on an ephemeral loopback port before stopping the old
+container. There is a short interruption while the replacement starts on
+`127.0.0.1:8000`. If that check fails, the script removes the candidate and
+restarts the previous managed container. It refuses to replace an unmanaged
+container with the service name. Keep the API on loopback unless an
+authenticated proxy is configured.
 
 ## Project Status
 

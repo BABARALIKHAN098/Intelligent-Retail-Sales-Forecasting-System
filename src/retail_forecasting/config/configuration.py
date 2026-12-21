@@ -1,3 +1,4 @@
+import math
 from pathlib import Path
 
 from ..constants import CONFIG_PATH, PARAMS_PATH, PROJECT_ROOT, SCHEMA_PATH
@@ -7,9 +8,10 @@ from ..entity.config_entity import (
     DataValidationConfig,
     FeatureEngineeringConfig,
     InputFile,
+    ModelEvaluationConfig,
     ModelTrainerConfig,
 )
-from ..exceptions import FeatureEngineeringError, ModelTrainerError
+from ..exceptions import FeatureEngineeringError, ModelEvaluationError, ModelTrainerError
 from ..utils.common import read_yaml
 
 
@@ -19,6 +21,9 @@ class ConfigurationManager:
         params = read_yaml(params_path)
         schema = read_yaml(schema_path)
         self.trainer = config.get("model_trainer", {})
+        self.evaluation = config.get("model_evaluation", {})
+        self.prediction = config.get("prediction", {})
+        self.evaluation_params = params.get("model_evaluation", {})
         self.trainer_params = params.get("model_trainer", {})
         self.trainer_schema = schema.get("model_trainer", {})
         self.features = config.get("feature_engineering", {})
@@ -257,3 +262,28 @@ class ConfigurationManager:
             )
         except (KeyError, TypeError, ValueError, AttributeError) as exc:
             raise ModelTrainerError(f"Invalid model trainer configuration: {exc}") from exc
+
+    def get_model_evaluation_config(self) -> ModelEvaluationConfig:
+        trainer = self.get_model_trainer_config()
+        try:
+            output = (PROJECT_ROOT / self.evaluation["output_dir"]).resolve()
+            ingestion = self.get_data_ingestion_config()
+            for root in (
+                trainer.output_dir, trainer.features.output_dir, trainer.features.input_dir,
+                ingestion.source_dir, ingestion.output_dir, self.get_data_validation_config().report_dir,
+            ):
+                if output.is_relative_to(root) or root.is_relative_to(output):
+                    raise ValueError("Evaluation output overlaps an input directory")
+            cfg = ModelEvaluationConfig(trainer, output, **self.evaluation_params)
+            size = cfg.series_batch_size
+            if type(size) is not int or not 0 < size <= trainer.features.series_batch_size:
+                raise ValueError("Invalid evaluation batch size")
+            for key in ("rtol", "atol", "min_mae_improvement_pct"):
+                value = getattr(cfg, key)
+                if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                    raise ValueError(f"Invalid {key}")
+            if cfg.min_mae_improvement_pct > 100:
+                raise ValueError("Improvement threshold exceeds 100%")
+            return cfg
+        except (TypeError, KeyError, ValueError, OverflowError) as exc:
+            raise ModelEvaluationError(f"Invalid evaluation configuration: {exc}") from exc

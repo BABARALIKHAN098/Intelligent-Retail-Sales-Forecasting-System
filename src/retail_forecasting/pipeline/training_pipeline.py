@@ -5,18 +5,29 @@ from ..components.data_transformation import DataTransformation
 from ..components.data_validation import DataValidation
 from ..components.feature_engineering import FeatureEngineering
 from ..components.model_trainer import ModelTrainer
+from ..components.evaluation_inputs import resolve_artifacts
+from ..components.model_evaluation import ModelEvaluation
 from ..config.configuration import ConfigurationManager
-from ..entity.artifact_entity import FeatureEngineeringArtifact, ModelTrainerArtifact
-from ..exceptions import FeatureEngineeringError, ValidationError
+from ..entity.artifact_entity import FeatureEngineeringArtifact, ModelEvaluationArtifact
+from ..exceptions import FeatureEngineeringError, ModelEvaluationError, ValidationError
 
 logger = logging.getLogger(__name__)
 
 
 class TrainingPipeline:
-    def run(self) -> ModelTrainerArtifact:
-        manager = ConfigurationManager()
-        trainer = ModelTrainer(manager.get_model_trainer_config())
-        return trainer.run(self.build_features())
+    def run(self) -> ModelEvaluationArtifact:
+        cfg = ConfigurationManager().get_model_evaluation_config()
+        features = self.build_features()
+        trained = ModelTrainer(cfg.trainer).run(features)
+        return ModelEvaluation(cfg).run(trained, features)
+
+    def evaluate_existing(self, report_path) -> ModelEvaluationArtifact:
+        cfg = ConfigurationManager().get_model_evaluation_config()
+        try:
+            trainer, features = resolve_artifacts(cfg, report_path)
+        except Exception as exc:
+            raise ModelEvaluationError("Cannot resolve completed trainer report") from exc
+        return ModelEvaluation(cfg).run(trainer, features)
 
     def build_features(self) -> FeatureEngineeringArtifact:
         manager = ConfigurationManager()

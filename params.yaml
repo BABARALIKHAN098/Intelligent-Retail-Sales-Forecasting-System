@@ -21,6 +21,12 @@ feature_engineering:
   compression: snappy
   log_every_parts: 10
 
+model_evaluation:
+  series_batch_size: 128
+  min_mae_improvement_pct: 0
+  rtol: 0.00001
+  atol: 0.000001
+
 model_trainer:
   forecast_horizon: 28
   validation_days: 28

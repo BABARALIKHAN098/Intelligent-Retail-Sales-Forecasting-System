@@ -19,8 +19,10 @@ python-dotenv>=1,<2
 PyYAML
 
 # Prediction API
-fastapi
+fastapi>=0.115
+pydantic>=2,<3
 uvicorn
 
 # Tests
 pytest
+httpx>=0.27,<1

@@ -50,3 +50,7 @@ class FeatureEngineeringError(PipelineError):
 
 class ModelTrainerError(PipelineError):
     """A fit, evaluation or required remote tracking operation failed."""
+
+
+class ModelEvaluationError(PipelineError):
+    """A frozen forecast could not be verified, replayed or published."""

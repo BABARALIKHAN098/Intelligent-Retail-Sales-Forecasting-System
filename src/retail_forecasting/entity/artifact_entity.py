@@ -56,3 +56,22 @@ class ModelTrainerArtifact:
     experiment_id: str
     mlflow_run_id: str
     model_uri: str
+
+
+@dataclass(frozen=True)
+class ModelEvaluationArtifact:
+    snapshot_id: str
+    feature_run_id: str
+    trainer_run_id: str
+    run_id: str
+    status: str
+    scope: str
+    decision: str
+    reasons: tuple[str, ...]
+    best_model: str
+    model_uri: str
+    metrics: dict
+    report_path: Path
+    experiment_id: str
+    trainer_mlflow_run_id: str
+    mlflow_run_id: str

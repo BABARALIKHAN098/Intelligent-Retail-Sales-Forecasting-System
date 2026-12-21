@@ -1,0 +1,3 @@
+-r common.txt
+# Linux x86-64 inference only. No CUDA, notebooks, training or MLflow client.
+xgboost-cpu==3.4.1

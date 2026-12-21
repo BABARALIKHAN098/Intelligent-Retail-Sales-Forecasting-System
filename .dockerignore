@@ -1,3 +1,24 @@
 
+# Only ship API source, schemas and serving dependencies.
+**
+!app.py
+!schema.yaml
+!params.yaml
+!config/
+!config/config.yaml
+!requirements/
+!requirements/serve-linux.txt
+!src/retail_forecasting/
+src/retail_forecasting/**/*
+!src/retail_forecasting/*.py
+!src/retail_forecasting/components/*.py
+!src/retail_forecasting/config/*.py
+!src/retail_forecasting/constants/*.py
+!src/retail_forecasting/entity/*.py
+!src/retail_forecasting/pipeline/*.py
+!src/retail_forecasting/utils/*.py
 .env
 .env.*
+**/.env
+**/.env.*
+**/__pycache__/

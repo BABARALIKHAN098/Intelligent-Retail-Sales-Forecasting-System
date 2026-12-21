@@ -114,7 +114,17 @@ def inspect_features(artifact, cfg):
     return report, meta, split_manifest(report, cfg)
 
 
-def prepare(artifact, report, cfg, scratch):
+def sample_window(report, series, days, cfg):
+    """Select a fixed prefix of series and the most recent complete daily window."""
+    require(0 < series <= report["parts"][0]["rows"] // report["days"], "Invalid sample size")
+    require(0 < days <= report["days"], "Invalid sample window")
+    start = pd.Timestamp(report["end_date"]) - pd.Timedelta(days=days - 1)
+    window = dict(series=series, days=days, start_date=str(start.date()),
+                  end_date=report["end_date"], rows=series * days)
+    return window, split_manifest(window, cfg)
+
+
+def prepare(artifact, report, cfg, scratch, window=None):
     """Spool complete series to local partitions. No training dates are sampled."""
     days = report["days"]
     date_grid = pd.date_range(report["start_date"], periods=days).values
@@ -123,6 +133,8 @@ def prepare(artifact, report, cfg, scratch):
     total = 0
     selected = [*cfg.features.predictors, cfg.features.target]
     for number, part in enumerate(report["parts"]):
+        if window and len(seen) == window["series"]:
+            break
         path = artifact.output_dir / part["file"]
         require(
             path.resolve() == path and path.stat().st_size == part["bytes"],
@@ -143,6 +155,11 @@ def prepare(artifact, report, cfg, scratch):
                 pf.iter_batches(batch_size=days * min(128, cfg.features.series_batch_size))
             ):
                 table = pa.Table.from_batches([batch])
+                if window:
+                    remaining = window["series"] - len(seen)
+                    if not remaining:
+                        break
+                    table = table.slice(0, remaining * days)
                 n = len(table) // days
                 require(
                     n * days == len(table)
@@ -171,9 +188,10 @@ def prepare(artifact, report, cfg, scratch):
                     key = tuple(labels[k][i] for k in cfg.partition_by)
                     by_key[key].append(i)
                 for key, indices in by_key.items():
-                    sizes[key] += len(indices) * days
+                    keep = window["days"] if window else days
+                    sizes[key] += len(indices) * keep
                     require(sizes[key] <= cfg.max_partition_rows, "Partition exceeds row budget")
-                    rows = (np.asarray(indices)[:, None] * days + np.arange(days)).ravel()
+                    rows = (np.asarray(indices)[:, None] * days + np.arange(days - keep, days)).ravel()
                     shard = table.select(selected).take(rows)
                     dest = scratch / f"{number}-{block}-{len(groups)}-{indices[0]}.parquet"
                     pq.write_table(shard, dest, compression="snappy")
@@ -181,7 +199,11 @@ def prepare(artifact, report, cfg, scratch):
         require(file_hash(path, 1024**2) == hashes[path.name], "Input changed during staging")
         if (number + 1) % 20 == 0:
             logger.info("Verified and staged %d feature parts", number + 1)
-    require(len(seen) == report["series"] and total == report["total_sales"], "Incomplete staging")
+    if window:
+        require(len(seen) == window["series"] and sum(sizes.values()) == window["rows"],
+                "Incomplete sample")
+    else:
+        require(len(seen) == report["series"] and total == report["total_sales"], "Incomplete staging")
     return groups, hashes
 
 

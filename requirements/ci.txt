@@ -1,0 +1,8 @@
+-r common.txt
+# Trainer records the distribution named xgboost in MLflow model metadata.
+xgboost==3.4.1
+matplotlib==3.11.2
+mlflow==3.18.2
+python-dotenv==1.2.4
+pytest==9.2.0
+httpx==0.29.0
